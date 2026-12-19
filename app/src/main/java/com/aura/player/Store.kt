@@ -1,6 +1,9 @@
 package com.aura.player
 
 import android.content.Context
+import org.json.JSONObject
+
+data class VideoLink(val uri: String, val offsetMs: Long, val name: String)
 
 class Store(context: Context) {
     private val p = context.getSharedPreferences("sus_store", Context.MODE_PRIVATE)
@@ -33,5 +36,33 @@ class Store(context: Context) {
 
     fun saveRecent(l: List<Long>) {
         p.edit().putString("recent", l.joinToString(",")).apply()
+    }
+
+    fun videoLinks(): Map<Long, VideoLink> {
+        val out = mutableMapOf<Long, VideoLink>()
+        try {
+            val o = JSONObject(p.getString("videos", "{}") ?: "{}")
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val id = k.toLongOrNull() ?: continue
+                val j = o.getJSONObject(k)
+                out[id] = VideoLink(j.getString("u"), j.optLong("o", 0L), j.optString("n", ""))
+            }
+        } catch (e: Exception) {
+            // corrupted data: start empty
+        }
+        return out
+    }
+
+    fun saveVideoLinks(m: Map<Long, VideoLink>) {
+        val o = JSONObject()
+        for ((id, l) in m) {
+            o.put(
+                id.toString(),
+                JSONObject().put("u", l.uri).put("o", l.offsetMs).put("n", l.name)
+            )
+        }
+        p.edit().putString("videos", o.toString()).apply()
     }
 }
