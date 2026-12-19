@@ -480,4 +480,32 @@ fun SongList(
             SongRow(song, song.id == current?.id, song.id in favs, { onFav(song) }) {
                 onPlay(index)
             }
-       
+        }
+    }
+}
+
+@Composable
+fun GroupList(groups: List<Group>, onOpen: (Group) -> Unit) {
+    LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
+        itemsIndexed(groups, key = { _, g -> g.title }) { _, g ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpen(g) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Artwork(g.songs.first(), Modifier.size(56.dp))
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(g.title, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(
+                        "${g.songs.size} songs",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+    }
+}
