@@ -5,9 +5,11 @@
 - [x] Phase 2 (basic): dark OLED UI, bottom nav, mini player, Now Playing
 - [x] Phase 3: MediaStore scan, search, albums, artists, Media3 playback,
       background playback, notification + lock screen (MediaSession)
+- [x] v0.3.0: max refresh rate, Home (favorites/most played/recent), shuffle all,
+      sleep timer, playback speed, dynamic art colors + blurred backdrop
 
 ## Next
-- [ ] Phase 3 extras: folders, favorites, persistent queue/position (Room)
+- [x] Phase 3 extras: folders, favorites, persistent queue/position (Room)
 - [ ] Phase 4: music video attachment + audio/video switching
 - [ ] Phase 5: synced lyrics (LRCLIB) + editor
 - [ ] Phase 6: equalizer / audio effects
