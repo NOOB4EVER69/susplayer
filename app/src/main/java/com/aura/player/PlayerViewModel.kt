@@ -11,11 +11,13 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.random.Random
 
 data class PlayerUi(
     val current: Song? = null,
@@ -23,20 +25,32 @@ data class PlayerUi(
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val shuffle: Boolean = false,
-    val repeatMode: Int = Player.REPEAT_MODE_OFF
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val speed: Float = 1f
 )
 
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
+    private val store = Store(app)
+
     val songs = MutableStateFlow<List<Song>>(emptyList())
     val ui = MutableStateFlow(PlayerUi())
+    val favorites = MutableStateFlow(store.favorites())
+    val counts = MutableStateFlow(store.playCounts())
+    val recent = MutableStateFlow(store.recent())
+    val sleepEndsAt = MutableStateFlow<Long?>(null)
 
     private var controller: MediaController? = null
     private var byId: Map<String, Song> = emptyMap()
+    private var sleepJob: Job? = null
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             sync(player)
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            mediaItem?.mediaId?.toLongOrNull()?.let { record(it) }
         }
     }
 
@@ -62,6 +76,16 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun record(id: Long) {
+        val c = counts.value.toMutableMap()
+        c[id] = (c[id] ?: 0) + 1
+        counts.value = c
+        store.saveCounts(c)
+        val r = (listOf(id) + recent.value.filter { it != id }).take(30)
+        recent.value = r
+        store.saveRecent(r)
+    }
+
     fun loadLibrary() {
         val ctx = getApplication<Application>()
         viewModelScope.launch {
@@ -79,7 +103,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             positionMs = p.currentPosition,
             durationMs = p.duration.coerceAtLeast(0),
             shuffle = p.shuffleModeEnabled,
-            repeatMode = p.repeatMode
+            repeatMode = p.repeatMode,
+            speed = p.playbackParameters.speed
         )
     }
 
@@ -105,6 +130,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         c.play()
     }
 
+    fun shuffleAll(list: List<Song>) {
+        if (list.isEmpty()) return
+        controller?.shuffleModeEnabled = true
+        play(list, Random.nextInt(list.size))
+    }
+
     fun togglePlay() {
         val c = controller ?: return
         if (c.isPlaying) c.pause() else c.play()
@@ -113,6 +144,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun next() { controller?.seekToNext() }
     fun previous() { controller?.seekToPrevious() }
     fun seekTo(ms: Long) { controller?.seekTo(ms) }
+    fun setSpeed(speed: Float) { controller?.setPlaybackSpeed(speed) }
 
     fun toggleShuffle() {
         controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
@@ -125,6 +157,34 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
                 else -> Player.REPEAT_MODE_OFF
             }
+        }
+    }
+
+    fun toggleFavorite(id: Long) {
+        val s = favorites.value.toMutableSet()
+        if (!s.add(id)) s.remove(id)
+        favorites.value = s
+        store.saveFavorites(s)
+    }
+
+    fun setSleepTimer(minutes: Int?) {
+        sleepJob?.cancel()
+        controller?.volume = 1f
+        if (minutes == null) {
+            sleepEndsAt.value = null
+            return
+        }
+        val total = minutes * 60_000L
+        sleepEndsAt.value = System.currentTimeMillis() + total
+        sleepJob = viewModelScope.launch {
+            delay((total - 10_000L).coerceAtLeast(0L))
+            for (i in 9 downTo 0) {
+                controller?.volume = i / 10f
+                delay(1000)
+            }
+            controller?.pause()
+            controller?.volume = 1f
+            sleepEndsAt.value = null
         }
     }
 
