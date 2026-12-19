@@ -2,6 +2,8 @@ package com.aura.player
 
 import android.app.Application
 import android.content.ComponentName
+import android.net.Uri
+import android.os.Bundle
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -26,7 +28,8 @@ data class PlayerUi(
     val durationMs: Long = 0,
     val shuffle: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
-    val speed: Float = 1f
+    val speed: Float = 1f,
+    val isVideo: Boolean = false
 )
 
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
@@ -39,10 +42,15 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     val counts = MutableStateFlow(store.playCounts())
     val recent = MutableStateFlow(store.recent())
     val sleepEndsAt = MutableStateFlow<Long?>(null)
+    val videos = MutableStateFlow(store.videoLinks())
+    val videoMode = MutableStateFlow(false)
+    val playerFlow = MutableStateFlow<Player?>(null)
 
     private var controller: MediaController? = null
     private var byId: Map<String, Song> = emptyMap()
     private var sleepJob: Job? = null
+    private var queue: List<Song> = emptyList()
+    private var ignoreUntil = 0L
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -50,7 +58,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            mediaItem?.mediaId?.toLongOrNull()?.let { record(it) }
+            if (System.currentTimeMillis() < ignoreUntil) return
+            val id = mediaItem?.mediaId?.toLongOrNull() ?: return
+            record(id)
+            val isVid = mediaItem.mediaMetadata.extras?.getBoolean("video") == true
+            if (videoMode.value && !isVid && videos.value[id] != null) {
+                rebuild(true)
+            }
         }
     }
 
@@ -61,6 +75,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         future.addListener({
             val c = future.get()
             controller = c
+            playerFlow.value = c
             c.addListener(listener)
             sync(c)
         }, ContextCompat.getMainExecutor(ctx))
@@ -104,27 +119,33 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             durationMs = p.duration.coerceAtLeast(0),
             shuffle = p.shuffleModeEnabled,
             repeatMode = p.repeatMode,
-            speed = p.playbackParameters.speed
+            speed = p.playbackParameters.speed,
+            isVideo = p.currentMediaItem?.mediaMetadata?.extras?.getBoolean("video") == true
         )
     }
 
-    private fun Song.toMediaItem(): MediaItem =
-        MediaItem.Builder()
+    private fun Song.toMediaItem(video: VideoLink? = null): MediaItem {
+        val u = if (video != null) Uri.parse(video.uri) else uri
+        val extras = Bundle().apply { putBoolean("video", video != null) }
+        return MediaItem.Builder()
             .setMediaId(id.toString())
-            .setUri(uri)
-            .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
+            .setUri(u)
+            .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(u).build())
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(title)
                     .setArtist(artist)
                     .setAlbumTitle(album)
                     .setArtworkUri(artUri)
+                    .setExtras(extras)
                     .build()
             )
             .build()
+    }
 
     fun play(list: List<Song>, index: Int) {
         val c = controller ?: return
+        queue = list
         c.setMediaItems(list.map { it.toMediaItem() }, index, 0L)
         c.prepare()
         c.play()
@@ -134,6 +155,74 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (list.isEmpty()) return
         controller?.shuffleModeEnabled = true
         play(list, Random.nextInt(list.size))
+    }
+
+    private fun rebuild(asVideo: Boolean) {
+        val c = controller ?: return
+        val idx = c.currentMediaItemIndex
+        val cur = queue.getOrNull(idx) ?: return
+        val link = videos.value[cur.id]
+        val nowVideo = c.currentMediaItem?.mediaMetadata?.extras?.getBoolean("video") == true
+        if (asVideo == nowVideo) return
+        if (asVideo && link == null) return
+        val offset = link?.offsetMs ?: 0L
+        val pos = c.currentPosition
+        val target = (if (asVideo) pos + offset else pos - offset).coerceAtLeast(0L)
+        val items = queue.mapIndexed { i, s ->
+            s.toMediaItem(if (i == idx && asVideo) link else null)
+        }
+        ignoreUntil = System.currentTimeMillis() + 1500
+        c.setMediaItems(items, idx, target)
+        c.prepare()
+    }
+
+    fun setVideoMode(on: Boolean) {
+        videoMode.value = on
+        rebuild(on)
+    }
+
+    fun attachVideo(songId: Long, uri: String, name: String) {
+        val m = videos.value.toMutableMap()
+        m[songId] = VideoLink(uri, 0L, name)
+        videos.value = m
+        store.saveVideoLinks(m)
+    }
+
+    fun removeVideo(songId: Long) {
+        if (ui.value.isVideo && ui.value.current?.id == songId) rebuild(false)
+        val m = videos.value.toMutableMap()
+        m.remove(songId)
+        videos.value = m
+        store.saveVideoLinks(m)
+    }
+
+    fun adjustOffset(songId: Long, deltaMs: Long) {
+        val link = videos.value[songId] ?: return
+        val m = videos.value.toMutableMap()
+        m[songId] = link.copy(offsetMs = link.offsetMs + deltaMs)
+        videos.value = m
+        store.saveVideoLinks(m)
+    }
+
+    fun autoMatchVideos(onDone: (matched: Int, scanned: Int) -> Unit) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val vids = VideoRepository.load(ctx)
+                val found = matchVideos(songs.value, vids, videos.value.keys)
+                Pair(found, vids.size)
+            }
+            val found = result.first
+            if (found.isNotEmpty()) {
+                val m = videos.value.toMutableMap()
+                for ((id, v) in found) {
+                    m[id] = VideoLink(v.uri.toString(), 0L, v.name)
+                }
+                videos.value = m
+                store.saveVideoLinks(m)
+            }
+            onDone(found.size, result.second)
+        }
     }
 
     fun togglePlay() {
