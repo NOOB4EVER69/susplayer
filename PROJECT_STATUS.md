@@ -7,6 +7,7 @@
       background playback, notification + lock screen (MediaSession)
 - [x] v0.3.0: max refresh rate, Home (favorites/most played/recent), shuffle all,
       sleep timer, playback speed, dynamic art colors + blurred backdrop
+      
 
 ## Next
 - [x] Phase 3 extras: folders, favorites, persistent queue/position (Room)
@@ -18,3 +19,5 @@
 - [ ] Phase 9: widgets, Android Auto
 - [ ] Phase 10: signed release APK
 - [ ] Later: Arabic UI, dynamic colors from artwork, light theme
+- [x] v0.4.0 (Phase 4): attach/auto-match music videos, instant Audio/Video
+      switch with position kept, fullscreen, PiP, background audio
