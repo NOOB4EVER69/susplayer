@@ -1,10 +1,13 @@
 package com.aura.player
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.view.Display
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -13,6 +16,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
@@ -41,6 +46,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,6 +92,19 @@ class MainActivity : ComponentActivity() {
         requestHighRefreshRate()
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (VideoState.active && VideoState.playing) enterPip(this)
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        VideoState.inPip = isInPictureInPictureMode
+    }
+
     private fun requestHighRefreshRate() {
         try {
             val d: Display? = if (Build.VERSION.SDK_INT >= 30) {
@@ -119,6 +138,8 @@ fun Root(vm: PlayerViewModel = viewModel()) {
     val ctx = LocalContext.current
     val audioPerm = if (Build.VERSION.SDK_INT >= 33)
         Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+    val videoPerm = if (Build.VERSION.SDK_INT >= 33)
+        Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_EXTERNAL_STORAGE
 
     var granted by remember {
         mutableStateOf(
@@ -168,14 +189,46 @@ fun Root(vm: PlayerViewModel = viewModel()) {
     val counts by vm.counts.collectAsState()
     val recent by vm.recent.collectAsState()
     val sleepEnd by vm.sleepEndsAt.collectAsState()
+    val videos by vm.videos.collectAsState()
+    val player by vm.playerFlow.collectAsState()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showPlayer by remember { mutableStateOf(false) }
+    var showVideoFull by remember { mutableStateOf(false) }
     var group by remember { mutableStateOf<Group?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
+    var pickFor by remember { mutableStateOf<Long?>(null) }
+
+    val doMatch: () -> Unit = {
+        vm.autoMatchVideos { matched, scanned ->
+            val msg = if (scanned == 0) "No videos found on this phone"
+            else "Matched $matched song(s) from $scanned video file(s)"
+            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+    val videoPermLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+            if (ok) doMatch()
+            else Toast.makeText(ctx, "Video access is needed to match videos", Toast.LENGTH_LONG).show()
+        }
+    val videoPicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val id = pickFor
+            if (uri != null && id != null) {
+                try {
+                    ctx.contentResolver.takePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (e: Exception) {
+                    // not persistable; still works for this session
+                }
+                vm.attachVideo(id, uri.toString(), uri.lastPathSegment ?: "video")
+            }
+        }
 
     BackHandler(showPlayer) { showPlayer = false }
     BackHandler(group != null && !showPlayer) { group = null }
+    BackHandler(showVideoFull) { showVideoFull = false }
 
     val albums = remember(songs) {
         songs.groupBy { it.album }.map { Group(it.key, it.value) }.sortedBy { it.title.lowercase() }
@@ -277,6 +330,13 @@ fun Root(vm: PlayerViewModel = viewModel()) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f)
                             )
+                            IconButton(onClick = {
+                                if (ContextCompat.checkSelfPermission(ctx, videoPerm) ==
+                                    PackageManager.PERMISSION_GRANTED
+                                ) doMatch() else videoPermLauncher.launch(videoPerm)
+                            }) {
+                                Icon(Icons.Rounded.VideoLibrary, contentDescription = "Match videos")
+                            }
                             Button(onClick = { vm.shuffleAll(filtered) }) {
                                 Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -312,9 +372,38 @@ fun Root(vm: PlayerViewModel = viewModel()) {
                     ui = ui,
                     isFav = ui.current?.id?.let { it in favs } ?: false,
                     sleepEnd = sleepEnd,
+                    video = ui.current?.id?.let { videos[it] },
+                    player = player,
+                    fullscreen = showVideoFull,
+                    onAttach = {
+                        pickFor = ui.current?.id
+                        videoPicker.launch(arrayOf("video/*"))
+                    },
+                    onFullscreen = {
+                        vm.setVideoMode(true)
+                        showVideoFull = true
+                    },
                     onClose = { showPlayer = false }
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = showVideoFull,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            VideoScreen(
+                vm = vm,
+                ui = ui,
+                player = player,
+                offsetMs = ui.current?.id?.let { videos[it]?.offsetMs } ?: 0L,
+                onAudio = {
+                    vm.setVideoMode(false)
+                    showVideoFull = false
+                },
+                onClose = { showVideoFull = false }
+            )
         }
     }
 }
@@ -391,32 +480,4 @@ fun SongList(
             SongRow(song, song.id == current?.id, song.id in favs, { onFav(song) }) {
                 onPlay(index)
             }
-        }
-    }
-}
-
-@Composable
-fun GroupList(groups: List<Group>, onOpen: (Group) -> Unit) {
-    LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
-        itemsIndexed(groups, key = { _, g -> g.title }) { _, g ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpen(g) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Artwork(g.songs.first(), Modifier.size(56.dp))
-                Spacer(Modifier.width(14.dp))
-                Column {
-                    Text(g.title, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(
-                        "${g.songs.size} songs",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp
-                    )
-                }
-            }
-        }
-    }
-}
+       
