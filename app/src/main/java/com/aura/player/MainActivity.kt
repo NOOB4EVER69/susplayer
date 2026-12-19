@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -35,9 +36,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,6 +62,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -74,6 +78,37 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         setContent { SusTheme { Root() } }
+        requestHighRefreshRate()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        requestHighRefreshRate()
+    }
+
+    private fun requestHighRefreshRate() {
+        try {
+            val d: Display? = if (Build.VERSION.SDK_INT >= 30) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            }
+            if (d == null) return
+            val cur = d.mode
+            val best = d.supportedModes
+                .filter {
+                    it.physicalWidth == cur.physicalWidth &&
+                            it.physicalHeight == cur.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate } ?: return
+            val lp = window.attributes
+            lp.preferredDisplayModeId = best.modeId
+            lp.preferredRefreshRate = best.refreshRate
+            window.attributes = lp
+        } catch (e: Exception) {
+            // device does not allow it; ignore
+        }
     }
 }
 
@@ -129,6 +164,10 @@ fun Root(vm: PlayerViewModel = viewModel()) {
 
     val songs by vm.songs.collectAsState()
     val ui by vm.ui.collectAsState()
+    val favs by vm.favorites.collectAsState()
+    val counts by vm.counts.collectAsState()
+    val recent by vm.recent.collectAsState()
+    val sleepEnd by vm.sleepEndsAt.collectAsState()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showPlayer by remember { mutableStateOf(false) }
@@ -153,22 +192,27 @@ fun Root(vm: PlayerViewModel = viewModel()) {
                     MiniPlayer(ui, onToggle = vm::togglePlay, onOpen = { showPlayer = true })
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                         val colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = androidx.compose.ui.graphics.Color.Black,
+                            selectedIconColor = Color.Black,
                             indicatorColor = Accent
                         )
                         NavigationBarItem(
                             selected = tab == 0, colors = colors,
                             onClick = { tab = 0; group = null },
-                            icon = { Icon(Icons.Rounded.MusicNote, null) },
-                            label = { Text("Songs") })
+                            icon = { Icon(Icons.Rounded.Home, null) },
+                            label = { Text("Home") })
                         NavigationBarItem(
                             selected = tab == 1, colors = colors,
                             onClick = { tab = 1; group = null },
-                            icon = { Icon(Icons.Rounded.Album, null) },
-                            label = { Text("Albums") })
+                            icon = { Icon(Icons.Rounded.MusicNote, null) },
+                            label = { Text("Songs") })
                         NavigationBarItem(
                             selected = tab == 2, colors = colors,
                             onClick = { tab = 2; group = null },
+                            icon = { Icon(Icons.Rounded.Album, null) },
+                            label = { Text("Albums") })
+                        NavigationBarItem(
+                            selected = tab == 3, colors = colors,
+                            onClick = { tab = 3; group = null },
                             icon = { Icon(Icons.Rounded.Person, null) },
                             label = { Text("Artists") })
                     }
@@ -191,10 +235,19 @@ fun Root(vm: PlayerViewModel = viewModel()) {
                                 maxLines = 1
                             )
                         }
-                        SongList(g.songs, ui.current) { vm.play(g.songs, it) }
+                        SongList(g.songs, ui.current, favs, { vm.toggleFavorite(it.id) }) {
+                            vm.play(g.songs, it)
+                        }
                     }
 
-                    tab == 0 -> Column {
+                    tab == 0 -> Home(
+                        songs = songs, favs = favs, counts = counts, recent = recent,
+                        current = ui.current,
+                        onFav = { vm.toggleFavorite(it.id) },
+                        onPlay = { list, i -> vm.play(list, i) }
+                    )
+
+                    tab == 1 -> Column {
                         OutlinedTextField(
                             value = query,
                             onValueChange = { query = it },
@@ -213,6 +266,23 @@ fun Root(vm: PlayerViewModel = viewModel()) {
                                         it.album.contains(query, true)
                             }
                         }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${filtered.size} songs",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(onClick = { vm.shuffleAll(filtered) }) {
+                                Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Shuffle all")
+                            }
+                        }
                         if (filtered.isEmpty()) {
                             Text(
                                 "No songs found",
@@ -220,10 +290,12 @@ fun Root(vm: PlayerViewModel = viewModel()) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        SongList(filtered, ui.current) { vm.play(filtered, it) }
+                        SongList(filtered, ui.current, favs, { vm.toggleFavorite(it.id) }) {
+                            vm.play(filtered, it)
+                        }
                     }
 
-                    tab == 1 -> GroupList(albums) { group = it }
+                    tab == 2 -> GroupList(albums) { group = it }
                     else -> GroupList(artists) { group = it }
                 }
             }
@@ -235,17 +307,90 @@ fun Root(vm: PlayerViewModel = viewModel()) {
             exit = slideOutVertically { it }
         ) {
             Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
-                NowPlaying(vm, ui) { showPlayer = false }
+                NowPlaying(
+                    vm = vm,
+                    ui = ui,
+                    isFav = ui.current?.id?.let { it in favs } ?: false,
+                    sleepEnd = sleepEnd,
+                    onClose = { showPlayer = false }
+                )
             }
         }
     }
 }
 
 @Composable
-fun SongList(songs: List<Song>, current: Song?, onPlay: (Int) -> Unit) {
+fun Home(
+    songs: List<Song>,
+    favs: Set<Long>,
+    counts: Map<Long, Int>,
+    recent: List<Long>,
+    current: Song?,
+    onFav: (Song) -> Unit,
+    onPlay: (List<Song>, Int) -> Unit
+) {
+    val byId = remember(songs) { songs.associateBy { it.id } }
+    val favList = remember(songs, favs) { songs.filter { it.id in favs } }
+    val mostList = remember(songs, counts) {
+        songs.filter { (counts[it.id] ?: 0) > 0 }
+            .sortedByDescending { counts[it.id] ?: 0 }
+            .take(10)
+    }
+    val recentList = remember(songs, recent) { recent.mapNotNull { byId[it] }.take(10) }
+
+    LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
+        item {
+            Text(
+                "Sus Player",
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 16.dp, top = 20.dp)
+            )
+        }
+        if (favList.isEmpty() && mostList.isEmpty() && recentList.isEmpty()) {
+            item {
+                Text(
+                    "Play some songs and tap the heart. Your favorites, most played and " +
+                            "recently played will show up here.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+        }
+        if (favList.isNotEmpty()) {
+            item { SectionHeader("Favorites") }
+            itemsIndexed(favList.take(10), key = { _, s -> "fav${s.id}" }) { i, s ->
+                SongRow(s, s.id == current?.id, true, { onFav(s) }) { onPlay(favList, i) }
+            }
+        }
+        if (mostList.isNotEmpty()) {
+            item { SectionHeader("Most played") }
+            itemsIndexed(mostList, key = { _, s -> "most${s.id}" }) { i, s ->
+                SongRow(s, s.id == current?.id, s.id in favs, { onFav(s) }) { onPlay(mostList, i) }
+            }
+        }
+        if (recentList.isNotEmpty()) {
+            item { SectionHeader("Recently played") }
+            itemsIndexed(recentList, key = { _, s -> "rec${s.id}" }) { i, s ->
+                SongRow(s, s.id == current?.id, s.id in favs, { onFav(s) }) { onPlay(recentList, i) }
+            }
+        }
+    }
+}
+
+@Composable
+fun SongList(
+    songs: List<Song>,
+    current: Song?,
+    favs: Set<Long>,
+    onFav: (Song) -> Unit,
+    onPlay: (Int) -> Unit
+) {
     LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
         itemsIndexed(songs, key = { _, s -> s.id }) { index, song ->
-            SongRow(song, playing = song.id == current?.id) { onPlay(index) }
+            SongRow(song, song.id == current?.id, song.id in favs, { onFav(song) }) {
+                onPlay(index)
+            }
         }
     }
 }
