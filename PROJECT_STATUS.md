@@ -1,0 +1,18 @@
+# Sus Player - Project Status
+
+## Done
+- [x] Phase 1: phone-only setup + GitHub Actions APK build
+- [x] Phase 2 (basic): dark OLED UI, bottom nav, mini player, Now Playing
+- [x] Phase 3: MediaStore scan, search, albums, artists, Media3 playback,
+      background playback, notification + lock screen (MediaSession)
+
+## Next
+- [ ] Phase 3 extras: folders, favorites, persistent queue/position (Room)
+- [ ] Phase 4: music video attachment + audio/video switching
+- [ ] Phase 5: synced lyrics (LRCLIB) + editor
+- [ ] Phase 6: equalizer / audio effects
+- [ ] Phase 7: playlists, queue editing, Smart DJ
+- [ ] Phase 8: statistics + recap
+- [ ] Phase 9: widgets, Android Auto
+- [ ] Phase 10: signed release APK
+- [ ] Later: Arabic UI, dynamic colors from artwork, light theme
