@@ -74,6 +74,7 @@ fun NowPlaying(
     fullscreen: Boolean,
     onAttach: () -> Unit,
     onFullscreen: () -> Unit,
+    onLyrics: () -> Unit,
     onClose: () -> Unit
 ) {
     val song = ui.current
@@ -312,6 +313,8 @@ fun NowPlaying(
                 }
             }
             Spacer(Modifier.height(12.dp))
+            LyricsButton(onLyrics)
+            Spacer(Modifier.height(8.dp))
             VideoCard(vm, ui, video, art, onAttach, onFullscreen)
             Spacer(Modifier.height(32.dp))
         }
