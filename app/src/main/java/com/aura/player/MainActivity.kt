@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import java.util.Calendar
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -198,9 +199,15 @@ fun Root(vm: PlayerViewModel = viewModel()) {
     var showPlayer by remember { mutableStateOf(false) }
     var showVideoFull by remember { mutableStateOf(false) }
     var showLyrics by remember { mutableStateOf(false) }
+    var showEditor by remember { mutableStateOf(false) }
     var group by remember { mutableStateOf<Group?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var pickFor by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(ui.current?.id) {
+        val s = ui.current
+        if (s != null) lvm.load(s)
+    }
 
     val doMatch: () -> Unit = {
         vm.autoMatchVideos { matched, scanned ->
@@ -233,6 +240,7 @@ fun Root(vm: PlayerViewModel = viewModel()) {
     BackHandler(group != null && !showPlayer) { group = null }
     BackHandler(showVideoFull) { showVideoFull = false }
     BackHandler(showLyrics) { showLyrics = false }
+    BackHandler(showEditor) { showEditor = false }
 
     val albums = remember(songs) {
         songs.groupBy { it.album }.map { Group(it.key, it.value) }.sortedBy { it.title.lowercase() }
@@ -241,12 +249,20 @@ fun Root(vm: PlayerViewModel = viewModel()) {
         songs.groupBy { it.artist }.map { Group(it.key, it.value) }.sortedBy { it.title.lowercase() }
     }
 
+    val curOffset = ui.current?.id?.let { videos[it]?.offsetMs } ?: 0L
+
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 Column {
-                    MiniPlayer(ui, onToggle = vm::togglePlay, onOpen = { showPlayer = true })
+                    MiniBar(
+                        ui = ui,
+                        onPrev = vm::previous,
+                        onToggle = vm::togglePlay,
+                        onNext = vm::next,
+                        onOpen = { showPlayer = true }
+                    )
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                         val colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Color.Black,
@@ -398,13 +414,29 @@ fun Root(vm: PlayerViewModel = viewModel()) {
             enter = slideInVertically { it },
             exit = slideOutVertically { it }
         ) {
-            val off = ui.current?.id?.let { videos[it]?.offsetMs } ?: 0L
             LyricsScreen(
                 song = ui.current,
-                positionMs = if (ui.isVideo) ui.positionMs - off else ui.positionMs,
+                ui = ui,
+                vm = vm,
+                offsetMs = curOffset,
                 lvm = lvm,
-                onSeek = { ms -> vm.seekTo(if (ui.isVideo) ms + off else ms) },
+                onEdit = { showEditor = true },
                 onClose = { showLyrics = false }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showEditor,
+            enter = slideInVertically { it },
+            exit = slideOutVertically { it }
+        ) {
+            LyricsEditor(
+                song = ui.current,
+                ui = ui,
+                vm = vm,
+                offsetMs = curOffset,
+                lvm = lvm,
+                onClose = { showEditor = false }
             )
         }
 
@@ -413,17 +445,28 @@ fun Root(vm: PlayerViewModel = viewModel()) {
             enter = fadeIn(),
             exit = fadeOut()
         ) {
-            VideoScreen(
-                vm = vm,
-                ui = ui,
-                player = player,
-                offsetMs = ui.current?.id?.let { videos[it]?.offsetMs } ?: 0L,
-                onAudio = {
-                    vm.setVideoMode(false)
-                    showVideoFull = false
-                },
-                onClose = { showVideoFull = false }
-            )
+            Box(Modifier.fillMaxSize()) {
+                VideoScreen(
+                    vm = vm,
+                    ui = ui,
+                    player = player,
+                    offsetMs = curOffset,
+                    onAudio = {
+                        vm.setVideoMode(false)
+                        showVideoFull = false
+                    },
+                    onClose = { showVideoFull = false }
+                )
+                if (!VideoState.inPip) {
+                    VideoLyricOverlay(
+                        lvm = lvm,
+                        positionMs = ui.positionMs - curOffset,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 230.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -446,15 +489,34 @@ fun Home(
             .take(10)
     }
     val recentList = remember(songs, recent) { recent.mapNotNull { byId[it] }.take(10) }
+    val greeting = remember {
+        when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+            in 5..11 -> "Good morning"
+            in 12..16 -> "Good afternoon"
+            in 17..21 -> "Good evening"
+            else -> "Good night"
+        }
+    }
 
     LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
-            Text(
-                "Sus Player",
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 16.dp, top = 20.dp)
-            )
+            Column(Modifier.padding(start = 16.dp, top = 20.dp, end = 16.dp)) {
+                Text(
+                    greeting,
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "Sus Player",
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "${songs.size} songs in your library",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         if (favList.isEmpty() && mostList.isEmpty() && recentList.isEmpty()) {
             item {
@@ -472,7 +534,7 @@ fun Home(
                 SongRow(s, s.id == current?.id, true, { onFav(s) }) { onPlay(favList, i) }
             }
         }
-      if (mostList.isNotEmpty()) {
+        if (mostList.isNotEmpty()) {
             item { SectionHeader("Most played") }
             itemsIndexed(mostList, key = { _, s -> "most${s.id}" }) { i, s ->
                 SongRow(s, s.id == current?.id, s.id in favs, { onFav(s) }) { onPlay(mostList, i) }
