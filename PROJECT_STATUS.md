@@ -21,3 +21,7 @@
 - [ ] Later: Arabic UI, dynamic colors from artwork, light theme
 - [x] v0.4.0 (Phase 4): attach/auto-match music videos, instant Audio/Video
       switch with position kept, fullscreen, PiP, background audio
+      - [x] v0.5.0 (Phase 5a): LRCLIB synced lyrics, offline cache, tap-to-seek,
+      RTL/Arabic, pick other results, import LRC/SRT, export LRC
+- [ ] Phase 5b: word-by-word, translation, tap-to-sync editor, auto-align,
+      lyrics over video
