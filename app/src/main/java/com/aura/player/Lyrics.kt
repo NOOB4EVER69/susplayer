@@ -1,6 +1,7 @@
 package com.aura.player
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,7 +16,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-data class LyricLine(val timeMs: Long, val text: String)
+data class LyricWord(val timeMs: Long, val text: String)
+
+data class LyricLine(
+    val timeMs: Long,
+    val text: String,
+    val words: List<LyricWord> = emptyList()
+)
 
 data class LyricsResult(
     val id: Long,
@@ -52,7 +59,28 @@ fun lyricsFromJson(o: JSONObject): LyricsResult {
 }
 
 private val LRC_TS = Regex("\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]")
+private val WORD_TS = Regex("<(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?>")
 private val SRT_TS = Regex("(\\d{1,2}):(\\d{2}):(\\d{2})[,.](\\d{1,3})\\s*-->")
+
+private fun tsToMs(min: String, sec: String, frac: String): Long {
+    val ms = if (frac.isEmpty()) 0L else frac.padEnd(3, '0').take(3).toLong()
+    return min.toLong() * 60000 + sec.toLong() * 1000 + ms
+}
+
+private fun parseWords(content: String): List<LyricWord> {
+    val tags = WORD_TS.findAll(content).toList()
+    if (tags.isEmpty()) return emptyList()
+    val out = mutableListOf<LyricWord>()
+    for ((i, m) in tags.withIndex()) {
+        val start = m.range.last + 1
+        val end = if (i + 1 < tags.size) tags[i + 1].range.first else content.length
+        val w = content.substring(start, end)
+        if (w.isNotBlank()) {
+            out += LyricWord(tsToMs(m.groupValues[1], m.groupValues[2], m.groupValues[3]), w)
+        }
+    }
+    return out
+}
 
 fun parseLrc(text: String): List<LyricLine> {
     val out = mutableListOf<LyricLine>()
@@ -60,12 +88,15 @@ fun parseLrc(text: String): List<LyricLine> {
         val matches = LRC_TS.findAll(raw).toList()
         if (matches.isEmpty()) continue
         val content = raw.substring(matches.last().range.last + 1).trim()
+        val words = parseWords(content)
+        val lineText =
+            if (words.isEmpty()) content else words.joinToString("") { it.text }.trim()
         for (m in matches) {
-            val min = m.groupValues[1].toLong()
-            val sec = m.groupValues[2].toLong()
-            val frac = m.groupValues[3]
-            val ms = if (frac.isEmpty()) 0L else frac.padEnd(3, '0').take(3).toLong()
-            out += LyricLine(min * 60000 + sec * 1000 + ms, content)
+            out += LyricLine(
+                tsToMs(m.groupValues[1], m.groupValues[2], m.groupValues[3]),
+                lineText,
+                words
+            )
         }
     }
     return out.sortedBy { it.timeMs }
@@ -89,11 +120,61 @@ fun parseSrt(text: String): List<LyricLine> {
     return out.sortedBy { it.timeMs }
 }
 
-fun linesToLrc(lines: List<LyricLine>): String = lines.joinToString("\n") {
-    val m = it.timeMs / 60000
-    val s = (it.timeMs % 60000) / 1000
-    val cs = (it.timeMs % 1000) / 10
-    "[%02d:%02d.%02d]%s".format(m, s, cs, it.text)
+fun tsTag(ms: Long, open: String, close: String): String {
+    val m = ms / 60000
+    val s = (ms % 60000) / 1000
+    val cs = (ms % 1000) / 10
+    return open + "%02d:%02d.%02d".format(m, s, cs) + close
+}
+
+fun linesToLrc(lines: List<LyricLine>): String = lines.joinToString("\n") { l ->
+    val body = if (l.words.isEmpty()) l.text
+    else l.words.joinToString("") { tsTag(it.timeMs, "<", ">") + it.text }
+    tsTag(l.timeMs, "[", "]") + body
+}
+
+class LyricsStore(private val context: Context) {
+    private fun dir(): File {
+        val d = File(context.filesDir, "lyrics")
+        d.mkdirs()
+        return d
+    }
+
+    fun read(id: Long): LyricsResult? = try {
+        val f = File(dir(), "$id.json")
+        if (f.exists()) lyricsFromJson(JSONObject(f.readText())) else null
+    } catch (e: Exception) {
+        null
+    }
+
+    fun write(id: Long, r: LyricsResult) {
+        try {
+            File(dir(), "$id.json").writeText(r.toJson())
+        } catch (e: Exception) {
+            // ignore cache errors
+        }
+    }
+
+    fun readTranslation(id: Long, lang: String): List<String>? = try {
+        val f = File(dir(), "$id.$lang.txt")
+        if (f.exists()) f.readText().split("\n") else null
+    } catch (e: Exception) {
+        null
+    }
+
+    fun writeTranslation(id: Long, lang: String, lines: List<String>) {
+        try {
+            File(dir(), "$id.$lang.txt").writeText(lines.joinToString("\n"))
+        } catch (e: Exception) {
+            // ignore
+        }
+    }
+
+    fun deleteTranslations(id: Long) {
+        dir().listFiles()
+            ?.filter { it.name.startsWith("$id.") && it.name.endsWith(".txt") }
+            ?.forEach { it.delete() }
+    }
 }
 
 object LyricsRepo {
@@ -107,7 +188,7 @@ object LyricsRepo {
             conn = URL(url).openConnection() as HttpURLConnection
             conn.connectTimeout = 8000
             conn.readTimeout = 8000
-            conn.setRequestProperty("User-Agent", "SusPlayer/0.5 (Android)")
+            conn.setRequestProperty("User-Agent", "SusPlayer/0.6 (Android)")
             if (conn.responseCode != 200) null
             else conn.inputStream.bufferedReader().use { it.readText() }
         } catch (e: Exception) {
@@ -118,7 +199,7 @@ object LyricsRepo {
     }
 
     fun fetchExact(song: Song): LyricsResult? {
-        if (song.artist == "Unknown artist") return null
+        if (song.artist == "Unknown artist" || song.artist.isBlank()) return null
         val url = "$BASE/get?track_name=${enc(song.title)}" +
                 "&artist_name=${enc(song.artist)}" +
                 "&album_name=${enc(song.album)}" +
@@ -157,43 +238,35 @@ object LyricsRepo {
             )
             .take(20)
     }
+
+    fun fetchFirst(song: Song): LyricsResult? {
+        val r = fetchExact(song)
+        if (r != null && (!r.synced.isNullOrBlank() || !r.plain.isNullOrBlank())) return r
+        return search(song).firstOrNull()
+    }
 }
 
 data class LyricsUi(
     val loading: Boolean = false,
+    val songId: Long = -1L,
     val lines: List<LyricLine> = emptyList(),
     val plain: String? = null,
     val results: List<LyricsResult> = emptyList(),
     val searchingAlt: Boolean = false,
-    val message: String? = null
+    val message: String? = null,
+    val translation: List<String> = emptyList(),
+    val translating: Boolean = false,
+    val translateLang: String? = null,
+    val toast: String? = null
 )
 
 class LyricsViewModel(app: Application) : AndroidViewModel(app) {
 
     val state = MutableStateFlow(LyricsUi())
+    private val store = LyricsStore(app)
     private var loadedId = -1L
     private var current: LyricsResult? = null
-
-    private fun cacheFile(id: Long): File {
-        val dir = File(getApplication<Application>().filesDir, "lyrics")
-        dir.mkdirs()
-        return File(dir, "$id.json")
-    }
-
-    private fun readCache(id: Long): LyricsResult? = try {
-        val f = cacheFile(id)
-        if (f.exists()) lyricsFromJson(JSONObject(f.readText())) else null
-    } catch (e: Exception) {
-        null
-    }
-
-    private fun writeCache(id: Long, r: LyricsResult) {
-        try {
-            cacheFile(id).writeText(r.toJson())
-        } catch (e: Exception) {
-            // ignore cache errors
-        }
-    }
+    private var autoLang: String? = null
 
     private fun show(r: LyricsResult) {
         current = r
@@ -203,35 +276,52 @@ class LyricsViewModel(app: Application) : AndroidViewModel(app) {
             loading = false,
             lines = lines,
             plain = r.plain,
-            message = null
+            message = null,
+            translation = emptyList(),
+            translateLang = null,
+            translating = false
         )
+    }
+
+    private fun autoTranslate(song: Song) {
+        val l = autoLang
+        if (l != null) translate(song, l)
+    }
+
+    fun clearToast() {
+        state.value = state.value.copy(toast = null)
     }
 
     fun load(song: Song, force: Boolean = false) {
         if (!force && song.id == loadedId) return
         loadedId = song.id
         current = null
-        state.value = LyricsUi(loading = true)
+        state.value = LyricsUi(loading = true, songId = song.id)
         viewModelScope.launch {
             if (!force) {
-                val cached = withContext(Dispatchers.IO) { readCache(song.id) }
+                val cached = withContext(Dispatchers.IO) { store.read(song.id) }
+                if (loadedId != song.id) return@launch
                 if (cached != null) {
                     show(cached)
+                    autoTranslate(song)
                     return@launch
                 }
             }
-            val found = withContext(Dispatchers.IO) {
-                LyricsRepo.fetchExact(song) ?: LyricsRepo.search(song).firstOrNull()
-            }
+            val found = withContext(Dispatchers.IO) { LyricsRepo.fetchFirst(song) }
             if (loadedId != song.id) return@launch
             if (found == null || (found.synced.isNullOrBlank() && found.plain.isNullOrBlank())) {
                 state.value = LyricsUi(
+                    songId = song.id,
                     message = "No lyrics found. Check your internet, pick another result, " +
-                            "or import an .lrc file."
+                            "import an .lrc file, or write them yourself."
                 )
             } else {
-                withContext(Dispatchers.IO) { writeCache(song.id, found) }
+                withContext(Dispatchers.IO) {
+                    store.write(song.id, found)
+                    store.deleteTranslations(song.id)
+                }
                 show(found)
+                autoTranslate(song)
             }
         }
     }
@@ -246,8 +336,34 @@ class LyricsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun choose(song: Song, r: LyricsResult) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { writeCache(song.id, r) }
+            withContext(Dispatchers.IO) {
+                store.write(song.id, r)
+                store.deleteTranslations(song.id)
+            }
             show(r)
+            autoTranslate(song)
+        }
+    }
+
+    fun saveManual(song: Song, lines: List<LyricLine>) {
+        val synced = linesToLrc(lines.filter { it.timeMs >= 0 }.sortedBy { it.timeMs })
+        val r = LyricsResult(
+            id = -1L,
+            trackName = song.title,
+            artistName = song.artist,
+            albumName = song.album,
+            durationSec = (song.durationMs / 1000).toInt(),
+            plain = lines.joinToString("\n") { it.text },
+            synced = synced.ifBlank { null }
+        )
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                store.write(song.id, r)
+                store.deleteTranslations(song.id)
+            }
+            loadedId = song.id
+            show(r)
+            autoTranslate(song)
         }
     }
 
@@ -262,7 +378,7 @@ class LyricsViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (text.isNullOrBlank()) {
-                state.value = state.value.copy(message = "Could not read that file")
+                state.value = state.value.copy(toast = "Could not read that file")
                 return@launch
             }
             val lrcText = if (text.contains("-->")) linesToLrc(parseSrt(text)) else text
@@ -276,8 +392,13 @@ class LyricsViewModel(app: Application) : AndroidViewModel(app) {
                 plain = if (isLrc) null else text,
                 synced = if (isLrc) lrcText else null
             )
-            withContext(Dispatchers.IO) { writeCache(song.id, r) }
+            withContext(Dispatchers.IO) {
+                store.write(song.id, r)
+                store.deleteTranslations(song.id)
+            }
+            loadedId = song.id
             show(r)
+            autoTranslate(song)
         }
     }
 
@@ -295,6 +416,68 @@ class LyricsViewModel(app: Application) : AndroidViewModel(app) {
             }
             onDone(ok)
         }
+    }
+
+    fun translate(song: Song, lang: String) {
+        val lines = state.value.lines
+        if (lines.isEmpty()) {
+            state.value = state.value.copy(toast = "Translation needs synced lyrics")
+            return
+        }
+        autoLang = lang
+        val id = song.id
+        state.value = state.value.copy(
+            translating = true,
+            translateLang = lang,
+            translation = emptyList()
+        )
+        viewModelScope.launch {
+            val texts = lines.map { it.text }
+            val cached = withContext(Dispatchers.IO) { store.readTranslation(id, lang) }
+            val result: List<String>? =
+                if (cached != null && cached.size == texts.size) cached
+                else {
+                    val source = LyricTranslator.detectSource(texts)
+                    if (source == lang) emptyList()
+                    else {
+                        val r = LyricTranslator.translate(texts, source, lang)
+                        if (r != null) {
+                            withContext(Dispatchers.IO) { store.writeTranslation(id, lang, r) }
+                        }
+                        r
+                    }
+                }
+            if (loadedId != id) return@launch
+            if (state.value.translateLang != lang) return@launch
+            when {
+                result == null -> state.value = state.value.copy(
+                    translating = false,
+                    translateLang = null,
+                    toast = "Translation failed. It needs internet once per language, " +
+                            "and Google Play services."
+                )
+
+                result.isEmpty() -> state.value = state.value.copy(
+                    translating = false,
+                    translateLang = null,
+                    toast = "The lyrics are already in that language"
+                )
+
+                else -> state.value = state.value.copy(
+                    translating = false,
+                    translation = result
+                )
+            }
+        }
+    }
+
+    fun clearTranslation() {
+        autoLang = null
+        state.value = state.value.copy(
+            translation = emptyList(),
+            translateLang = null,
+            translating = false
+        )
     }
 }
 
