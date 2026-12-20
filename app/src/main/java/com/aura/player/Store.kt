@@ -38,6 +38,12 @@ class Store(context: Context) {
         p.edit().putString("recent", l.joinToString(",")).apply()
     }
 
+    fun notifLyrics(): Boolean = p.getBoolean("notif_lyrics", true)
+
+    fun setNotifLyrics(v: Boolean) {
+        p.edit().putBoolean("notif_lyrics", v).apply()
+    }
+
     fun videoLinks(): Map<Long, VideoLink> {
         val out = mutableMapOf<Long, VideoLink>()
         try {
@@ -66,3 +72,5 @@ class Store(context: Context) {
         p.edit().putString("videos", o.toString()).apply()
     }
 }
+
+// END OF FILE
