@@ -12,8 +12,8 @@ android {
         applicationId = "com.aura.player"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.6.0"
     }
 
     buildTypes {
@@ -46,7 +46,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-session:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.palette:palette:1.0.0")
-    implementation("androidx.media3:media3-ui:1.4.1")
+    implementation("com.google.mlkit:translate:17.0.3")
 }
