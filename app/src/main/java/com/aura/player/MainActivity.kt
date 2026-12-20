@@ -191,10 +191,12 @@ fun Root(vm: PlayerViewModel = viewModel()) {
     val sleepEnd by vm.sleepEndsAt.collectAsState()
     val videos by vm.videos.collectAsState()
     val player by vm.playerFlow.collectAsState()
+    val lvm: LyricsViewModel = viewModel()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showPlayer by remember { mutableStateOf(false) }
     var showVideoFull by remember { mutableStateOf(false) }
+    var showLyrics by remember { mutableStateOf(false) }
     var group by remember { mutableStateOf<Group?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var pickFor by remember { mutableStateOf<Long?>(null) }
@@ -229,6 +231,7 @@ fun Root(vm: PlayerViewModel = viewModel()) {
     BackHandler(showPlayer) { showPlayer = false }
     BackHandler(group != null && !showPlayer) { group = null }
     BackHandler(showVideoFull) { showVideoFull = false }
+    BackHandler(showLyrics) { showLyrics = false }
 
     val albums = remember(songs) {
         songs.groupBy { it.album }.map { Group(it.key, it.value) }.sortedBy { it.title.lowercase() }
@@ -363,6 +366,20 @@ fun Root(vm: PlayerViewModel = viewModel()) {
 
         AnimatedVisibility(
             visible = showPlayer,
+            AnimatedVisibility(
+            visible = showLyrics,
+            enter = slideInVertically { it },
+            exit = slideOutVertically { it }
+        ) {
+            val off = ui.current?.id?.let { videos[it]?.offsetMs } ?: 0L
+            LyricsScreen(
+                song = ui.current,
+                positionMs = if (ui.isVideo) ui.positionMs - off else ui.positionMs,
+                lvm = lvm,
+                onSeek = { ms -> vm.seekTo(if (ui.isVideo) ms + off else ms) },
+                onClose = { showLyrics = false }
+            )
+                    }
             enter = slideInVertically { it },
             exit = slideOutVertically { it }
         ) {
@@ -384,6 +401,7 @@ fun Root(vm: PlayerViewModel = viewModel()) {
                         showVideoFull = true
                     },
                     onClose = { showPlayer = false }
+                    
                 )
             }
         }
@@ -403,6 +421,7 @@ fun Root(vm: PlayerViewModel = viewModel()) {
                     showVideoFull = false
                 },
                 onClose = { showVideoFull = false }
+                onLyrics = { showLyrics = true },
             )
         }
     }
