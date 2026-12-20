@@ -183,6 +183,8 @@ fun Root(vm: PlayerViewModel = viewModel()) {
         return
     }
 
+    val lvm: LyricsViewModel = viewModel()
+
     val songs by vm.songs.collectAsState()
     val ui by vm.ui.collectAsState()
     val favs by vm.favorites.collectAsState()
@@ -191,7 +193,6 @@ fun Root(vm: PlayerViewModel = viewModel()) {
     val sleepEnd by vm.sleepEndsAt.collectAsState()
     val videos by vm.videos.collectAsState()
     val player by vm.playerFlow.collectAsState()
-    val lvm: LyricsViewModel = viewModel()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showPlayer by remember { mutableStateOf(false) }
@@ -366,20 +367,6 @@ fun Root(vm: PlayerViewModel = viewModel()) {
 
         AnimatedVisibility(
             visible = showPlayer,
-            AnimatedVisibility(
-            visible = showLyrics,
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it }
-        ) {
-            val off = ui.current?.id?.let { videos[it]?.offsetMs } ?: 0L
-            LyricsScreen(
-                song = ui.current,
-                positionMs = if (ui.isVideo) ui.positionMs - off else ui.positionMs,
-                lvm = lvm,
-                onSeek = { ms -> vm.seekTo(if (ui.isVideo) ms + off else ms) },
-                onClose = { showLyrics = false }
-            )
-                    }
             enter = slideInVertically { it },
             exit = slideOutVertically { it }
         ) {
@@ -400,10 +387,25 @@ fun Root(vm: PlayerViewModel = viewModel()) {
                         vm.setVideoMode(true)
                         showVideoFull = true
                     },
+                    onLyrics = { showLyrics = true },
                     onClose = { showPlayer = false }
-                    
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = showLyrics,
+            enter = slideInVertically { it },
+            exit = slideOutVertically { it }
+        ) {
+            val off = ui.current?.id?.let { videos[it]?.offsetMs } ?: 0L
+            LyricsScreen(
+                song = ui.current,
+                positionMs = if (ui.isVideo) ui.positionMs - off else ui.positionMs,
+                lvm = lvm,
+                onSeek = { ms -> vm.seekTo(if (ui.isVideo) ms + off else ms) },
+                onClose = { showLyrics = false }
+            )
         }
 
         AnimatedVisibility(
@@ -421,7 +423,6 @@ fun Root(vm: PlayerViewModel = viewModel()) {
                     showVideoFull = false
                 },
                 onClose = { showVideoFull = false }
-                onLyrics = { showLyrics = true },
             )
         }
     }
@@ -471,7 +472,7 @@ fun Home(
                 SongRow(s, s.id == current?.id, true, { onFav(s) }) { onPlay(favList, i) }
             }
         }
-        if (mostList.isNotEmpty()) {
+      if (mostList.isNotEmpty()) {
             item { SectionHeader("Most played") }
             itemsIndexed(mostList, key = { _, s -> "most${s.id}" }) { i, s ->
                 SongRow(s, s.id == current?.id, s.id in favs, { onFav(s) }) { onPlay(mostList, i) }
@@ -528,3 +529,5 @@ fun GroupList(groups: List<Group>, onOpen: (Group) -> Unit) {
         }
     }
 }
+
+// END OF FILE
