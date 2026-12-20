@@ -51,6 +51,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var sleepJob: Job? = null
     private var queue: List<Song> = emptyList()
     private var ignoreUntil = 0L
+    private var lastRecordedId = -1L
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -60,6 +61,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (System.currentTimeMillis() < ignoreUntil) return
             val id = mediaItem?.mediaId?.toLongOrNull() ?: return
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
+                id == lastRecordedId
+            ) return
+            lastRecordedId = id
             record(id)
             val isVid = mediaItem.mediaMetadata.extras?.getBoolean("video") == true
             if (videoMode.value && !isVid && videos.value[id] != null) {
@@ -126,7 +131,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun Song.toMediaItem(video: VideoLink? = null): MediaItem {
         val u = if (video != null) Uri.parse(video.uri) else uri
-        val extras = Bundle().apply { putBoolean("video", video != null) }
+        val extras = Bundle().apply {
+            putBoolean("video", video != null)
+            putString("title", title)
+            putString("artist", artist)
+            putString("album", album)
+            putLong("dur", durationMs)
+            putLong("off", video?.offsetMs ?: 0L)
+        }
         return MediaItem.Builder()
             .setMediaId(id.toString())
             .setUri(u)
@@ -146,6 +158,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun play(list: List<Song>, index: Int) {
         val c = controller ?: return
         queue = list
+        lastRecordedId = -1L
         c.setMediaItems(list.map { it.toMediaItem() }, index, 0L)
         c.prepare()
         c.play()
@@ -225,6 +238,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun currentPositionMs(): Long = controller?.currentPosition ?: 0L
+
     fun togglePlay() {
         val c = controller ?: return
         if (c.isPlaying) c.pause() else c.play()
@@ -283,3 +298,5 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         super.onCleared()
     }
 }
+
+// END OF FILE
